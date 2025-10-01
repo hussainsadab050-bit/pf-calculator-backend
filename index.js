@@ -1,26 +1,30 @@
 const express = require('express');
 const cors = require('cors');
 const Razorpay = require('razorpay');
-require('dotenv').config();
 
 const app = express();
 
 // Middleware
 app.use(cors());
 app.use(express.json());
-app.use(express.static('public'));
 
-// Initialize Razorpay with your keys
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID || 'rzp_test_RNIIIX3MnT3qXp',
-  key_secret: process.env.RAZORPAY_KEY_SECRET || 'ECMrqPY0BCycVNjAoXdWPwqE'
-});
+// Initialize Razorpay
+let razorpay;
+try {
+  razorpay = new Razorpay({
+    key_id: process.env.RAZORPAY_KEY_ID || 'rzp_test_RNIIIX3MnT3qXp',
+    key_secret: process.env.RAZORPAY_KEY_SECRET || 'ECMrqPY0BCycVNjAoXdWPwqE'
+  });
+  console.log('✅ Razorpay initialized successfully');
+} catch (error) {
+  console.error('❌ Razorpay initialization failed:', error);
+}
 
-// Routes
-app.get('/', (req, res) => {
+// Test endpoint
+app.get('/test', (req, res) => {
   res.json({ 
-    message: 'PF Calculator Backend is running!',
-    status: 'active',
+    message: 'Backend is working!',
+    razorpay: razorpay ? 'Initialized' : 'Failed',
     timestamp: new Date().toISOString()
   });
 });
@@ -28,6 +32,8 @@ app.get('/', (req, res) => {
 // Create Razorpay Order
 app.post('/create-order', async (req, res) => {
   try {
+    console.log('📦 Creating order with data:', req.body);
+    
     const { amount, currency = 'INR' } = req.body;
 
     if (!amount) {
@@ -37,16 +43,25 @@ app.post('/create-order', async (req, res) => {
       });
     }
 
+    if (!razorpay) {
+      return res.status(500).json({
+        success: false,
+        error: 'Payment service not available'
+      });
+    }
+
     const options = {
-      amount: amount * 100, // Razorpay expects amount in paise
+      amount: amount * 100,
       currency: currency,
       receipt: `receipt_${Date.now()}`,
       payment_capture: 1
     };
 
+    console.log('🔄 Creating Razorpay order with options:', options);
+    
     const order = await razorpay.orders.create(options);
     
-    console.log('Order created:', order.id);
+    console.log('✅ Order created successfully:', order.id);
     
     res.json({
       success: true,
@@ -54,12 +69,14 @@ app.post('/create-order', async (req, res) => {
       amount: order.amount,
       currency: order.currency
     });
+    
   } catch (error) {
-    console.error('Error creating order:', error);
+    console.error('❌ Error creating order:', error);
     res.status(500).json({
       success: false,
       error: 'Failed to create order',
-      details: error.message
+      details: error.message || 'Unknown error',
+      stack: process.env.NODE_ENV === 'production' ? undefined : error.stack
     });
   }
 });
@@ -76,8 +93,7 @@ app.post('/verify-payment', async (req, res) => {
       });
     }
 
-    // In a production app, you should verify the signature properly
-    // For demo purposes, we'll assume payment is successful
+    // Verify signature
     const crypto = require('crypto');
     const expectedSignature = crypto
       .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || 'ECMrqPY0BCycVNjAoXdWPwqE')
@@ -101,8 +117,7 @@ app.post('/verify-payment', async (req, res) => {
     console.error('Error verifying payment:', error);
     res.status(500).json({
       success: false,
-      error: 'Payment verification failed',
-      details: error.message
+      error: 'Payment verification failed'
     });
   }
 });
@@ -112,22 +127,7 @@ app.post('/feedback', (req, res) => {
   try {
     const { name, email, rating, suggestion } = req.body;
     
-    if (!name || !rating) {
-      return res.status(400).json({
-        success: false,
-        error: 'Name and rating are required'
-      });
-    }
-    
-    // In a real application, you would store this in a database
-    // For now, we'll just log it and return success
-    console.log('Feedback received:', {
-      name,
-      email: email || 'Not provided',
-      rating,
-      suggestion: suggestion || 'No suggestion',
-      timestamp: new Date().toISOString()
-    });
+    console.log('📝 Feedback received:', { name, email, rating, suggestion });
     
     res.json({
       success: true,
@@ -137,8 +137,7 @@ app.post('/feedback', (req, res) => {
     console.error('Error storing feedback:', error);
     res.status(500).json({
       success: false,
-      error: 'Failed to submit feedback',
-      details: error.message
+      error: 'Failed to submit feedback'
     });
   }
 });
@@ -149,14 +148,8 @@ app.get('/health', (req, res) => {
     status: 'OK', 
     timestamp: new Date().toISOString(),
     service: 'PF Calculator Backend',
-    version: '1.0.0'
-  });
-});
-
-// Get Razorpay key (for frontend)
-app.get('/get-razorpay-key', (req, res) => {
-  res.json({
-    key: process.env.RAZORPAY_KEY_ID || 'rzp_test_RNIIIX3MnT3qXp'
+    environment: process.env.NODE_ENV || 'development',
+    razorpay: razorpay ? 'Connected' : 'Not connected'
   });
 });
 
@@ -165,5 +158,4 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`🚀 Server is running on port ${PORT}`);
   console.log(`📍 Environment: ${process.env.NODE_ENV || 'development'}`);
-  console.log(`🔗 Health check: http://localhost:${PORT}/health`);
 });
